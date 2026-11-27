@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Bot Hosting Panel</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <section class="login-card">
+      <div class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></div>
+      <h1>Bot Hosting Panel</h1>
+      <p>Sign in to manage your bot instances.</p>
+      <form id="login-form" class="stack">
+        <label for="owner-password">Owner password</label>
+        <input id="owner-password" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary" type="submit">Sign in <span aria-hidden="true">↗</span></button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+  </main>
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <button id="home" type="button" class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Bot Hosting<span class="brand-subtitle">Northflank panel</span></span>
+      </button>
+      <div class="side-content">
+        <button id="all-instances" class="nav-link" type="button"><span aria-hidden="true">▦</span> Instances</button>
+        <div class="side-heading"><span>Your bots</span><button id="side-add" class="icon-button" aria-label="Add instance" type="button">+</button></div>
+        <nav id="instance-nav" aria-label="Bot instances"></nav>
+      </div>
+      <div class="side-footer">
+        <span class="owner-icon" aria-hidden="true">O</span>
+        <span>Owner<span class="brand-subtitle">Private access</span></span>
+        <button id="logout" class="icon-button" type="button" title="Sign out" aria-label="Sign out">↪</button>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <button id="mobile-home" class="icon-button" type="button" aria-label="All instances">▦</button>
+        <div class="breadcrumb" id="breadcrumb">Instances</div>
+        <select id="instance-picker" aria-label="Choose instance" hidden></select>
+        <button id="mobile-logout" class="icon-button" aria-label="Sign out" type="button">↪</button>
+        <div id="northflank-state" class="connection"><span class="status-dot"></span><span>Northflank</span></div>
+      </header>
+      <div id="page" class="page"></div>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="prompt"><form id="prompt-form" class="stack">
+    <h2 id="prompt-title"></h2>
+    <p id="prompt-detail" class="muted" hidden></p>
+    <label id="prompt-label" for="prompt-value" hidden></label>
+    <input id="prompt-value" maxlength="768" hidden>
+    <div class="actions end"><button id="prompt-cancel" type="button">Cancel</button><button id="prompt-confirm" type="submit" class="primary">Continue</button></div>
+  </form></dialog>
+</body>
+</html>
