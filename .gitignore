@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+.panel-data/
+node_modules/
+/*.zip
+/*.tar
+/*.tar.gz
