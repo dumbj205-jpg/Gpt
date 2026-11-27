@@ -141,7 +141,7 @@ function navigate(instance, requested = 'Console', check = true) {
 }
 
 function navigation() {
-  const { instances, northflankConfigured } = state.panel;
+  const { instances, railwayConfigured } = state.panel;
   $('all-instances').classList.toggle('selected', !state.instance);
   $('instance-nav').innerHTML = instances.map(bot => `
     <button class="nav-link ${bot.id === state.instance?.id ? 'selected' : ''}" data-bot="${esc(bot.id)}" type="button">
@@ -154,19 +154,19 @@ function navigation() {
   $('instance-picker').innerHTML = '<option value="">Instances</option>' + instances.map(bot =>
     `<option value="${esc(bot.id)}" ${bot.id === state.instance?.id ? 'selected' : ''}>${esc(bot.name)}</option>`).join('');
   $('breadcrumb').textContent = state.instance ? 'Instances / ' + state.instance.name : 'Instances';
-  $('northflank-state').classList.toggle('connected', northflankConfigured);
-  $('northflank-state').lastElementChild.textContent = northflankConfigured ? 'Northflank configured' : 'Northflank setup required';
+  $('railway-state').classList.toggle('connected', railwayConfigured);
+  $('railway-state').lastElementChild.textContent = railwayConfigured ? 'Railway configured' : 'Railway setup required';
 }
 
 function badge(status) {
   status ||= 'Unknown';
   const theme = ['SUCCESS','BUILD_SUCCESS','Connected','Synced'].includes(status) ? 'good'
     : ['FAILED','FAILURE','BUILD_FAILED','CRASHED','UPLOAD_FAILED','UNCONFIRMED','Connection error','Sync error'].includes(status) ? 'bad'
-    : ['INITIALIZING','QUEUED','PENDING','STARTING','CLONING','BUILDING','UPLOADING','DEPLOYING','WAITING','IN_PROGRESS','SUBMITTED'].includes(status) ? 'warn' : '';
+    : ['INITIALIZING','QUEUED','PENDING','STARTING','CLONING','BUILDING','UPLOADING','DEPLOYING','WAITING','IN_PROGRESS','NEEDS_APPROVAL','SUBMITTED'].includes(status) ? 'warn' : '';
   const displayed = {
     SUCCESS: 'Running', REMOVED: 'Stopped', CRASHED: 'Crashed', UPLOAD_FAILED: 'Upload failed',
-    BACKUP: 'Source backup', SUBMITTED: 'Queued', UNCONFIRMED: 'Check Northflank',
-    INITIALIZING: 'Initializing',
+    BACKUP: 'Source backup', SUBMITTED: 'Queued', UNCONFIRMED: 'Check Railway',
+    INITIALIZING: 'Initializing', NEEDS_APPROVAL: 'Needs approval',
   }[status] || (status === status?.toUpperCase() ? status.toLowerCase().replace(/^./, character => character.toUpperCase()) : status);
   return `<span class="pill ${theme}"><span class="status-dot"></span>${esc(displayed || 'Unknown')}</span>`;
 }
@@ -191,11 +191,11 @@ async function newInstance() {
 }
 
 function renderHome() {
-  const { instances, northflankConfigured } = state.panel;
+  const { instances, railwayConfigured } = state.panel;
   $('page').innerHTML = `
     <div class="page-title"><div><h1>Instances</h1><p>${instances.length} ${instances.length === 1 ? 'bot instance' : 'bot instances'}</p></div>
       <button class="primary" id="new-bot" type="button">＋ Add instance</button></div>
-    ${!northflankConfigured ? '<div class="alert">Set PANEL_NORTHFLANK_TOKEN and PANEL_NORTHFLANK_PROJECT_ID in the panel service Variables to connect deployments.</div>' : ''}
+    ${!railwayConfigured ? '<div class="alert">Set PANEL_RAILWAY_TOKEN in the panel service Variables to connect deployments.</div>' : ''}
     ${!instances.length ? `<section class="empty"><span class="bot-icon large" aria-hidden="true">&gt;_</span><h2>Add your first bot</h2>
       <p class="muted">Import a Python or Node.js ZIP, or create the project files in the panel.</p>
       <button id="first-bot" class="primary" type="button">Add instance</button></section>` : `
@@ -210,7 +210,7 @@ function renderHome() {
   $('page').querySelectorAll('[data-open]').forEach(button => {
     button.onclick = () => navigate(instances.find(bot => bot.id === button.dataset.open));
   });
-  if (northflankConfigured) {
+  if (railwayConfigured) {
     for (const bot of instances.filter(row => row.serviceId).slice(0, 12)) {
       api(botPath(bot, 'status')).then(reply => {
         const target = $('card-' + bot.id);
@@ -250,10 +250,10 @@ function render() {
     if (state.editor?.dirty) throw new Error('Save your file edits before deploying.');
     if (!state.instance.serviceId) {
       navigate(state.instance, 'Startup');
-      throw new Error('Link a Northflank combined service first.');
+      throw new Error('Link a Railway service first.');
     }
     await currentCall('deploy', {});
-    toast('Uploading the saved draft to Northflank.');
+    toast('Uploading the saved draft to Railway.');
     navigate(state.instance, 'Deployments');
   });
   const sections = {
@@ -279,7 +279,7 @@ async function refreshStatus(force = false) {
       ? (result.active.status === 'SLEEPING' ? 'Sleeping' : 'Running')
       : (result.uploading ? 'Uploading' : result.status);
     const alert = $('instance-message');
-    const warning = result.message || (!bot.serviceId ? 'Link an empty Northflank combined service under Startup to deploy this bot.' : '');
+    const warning = result.message || (!bot.serviceId ? 'Link an empty Railway service under Startup to deploy this bot.' : '');
     if (alert) { alert.textContent = warning; alert.hidden = !warning; }
   } catch (error) {
     if (force && state.sequence === sequence) toast(error.message, true);
@@ -288,7 +288,7 @@ async function refreshStatus(force = false) {
 
 function renderConsole() {
   $('view').innerHTML = `
-    <div class="status-cards"><div><small>Northflank service</small><strong id="runtime-state">—</strong></div>
+    <div class="status-cards"><div><small>Railway service</small><strong id="runtime-state">—</strong></div>
       <div><small>Discord connection</small><strong id="discord-state">Awaiting log</strong></div>
       <div><small>Slash commands</small><strong id="slash-state">Awaiting log</strong></div></div>
     <section class="panel console">
@@ -296,8 +296,8 @@ function renderConsole() {
         <select id="log-type" aria-label="Log type"><option value="runtime">Runtime logs</option><option value="build">Build logs</option></select>
         <select id="log-filter" aria-label="Log severity"><option value="">All levels</option><option value="error">Errors</option><option value="warn">Warnings</option></select>
       </div><div class="actions"><button id="pause-logs" type="button">Pause</button><button id="copy-logs" type="button">Copy logs</button></div></div>
-      <div id="log-view" class="log-view" role="log" aria-label="Deployment console"><span class="muted">${state.instance.serviceId ? 'Loading logs…' : 'Logs appear after your first Northflank deployment.'}</span></div>
-      <div id="log-footer" class="log-footer">${state.instance.serviceId ? 'Refreshes while this tab is open' : 'Connect a Northflank service to view logs'}</div>
+      <div id="log-view" class="log-view" role="log" aria-label="Deployment console"><span class="muted">${state.instance.serviceId ? 'Loading logs…' : 'Logs appear after your first Railway deployment.'}</span></div>
+      <div id="log-footer" class="log-footer">${state.instance.serviceId ? 'Refreshes while this tab is open' : 'Connect a Railway service to view logs'}</div>
     </section>`;
   $('log-type').onchange = () => { state.logType = $('log-type').value; state.logs = []; fetchLogs(true); };
   $('log-filter').onchange = paintLogs;
@@ -315,7 +315,7 @@ function renderConsole() {
     const blob = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const link = document.createElement('a');
     link.href = blob;
-    link.download = 'northflank-logs.txt';
+    link.download = 'railway-logs.txt';
     link.click();
     setTimeout(() => URL.revokeObjectURL(blob), 2000);
   });
@@ -589,7 +589,7 @@ function renderVariables() {
         <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a>.</p></div>
       <label class="label">Bot token
         <input type="password" name="token" autocomplete="new-password" spellcheck="false" placeholder="Enter or replace token">
-        <small>Saved to Northflank as <code>${esc(bot.options.tokenKey)}</code>.</small>
+        <small>Saved to Railway as <code>${esc(bot.options.tokenKey)}</code>.</small>
       </label>
       <div class="split">
         <label class="label">Application ID (Client ID)
@@ -659,10 +659,10 @@ function renderVariables() {
       showNames(instance.variableNames);
     }
     if (button?.value === 'deploy') {
-      toast('Variables saved. Sending the saved draft to Northflank…');
+      toast('Variables saved. Sending the saved draft to Railway…');
       await api(botPath(instance, 'deploy'), {});
       if (state.sequence === sequence) navigate(instance, 'Deployments', false);
-    } else toast('Variables saved in Northflank. Redeploy to apply them.');
+    } else toast('Variables saved in Railway. Redeploy to apply them.');
   });
 }
 
@@ -674,14 +674,14 @@ function renderStartup() {
   const config = bot.options;
   $('view').innerHTML = `
     <form class="panel stack" id="service-form">
-      <div><h2>Northflank service</h2><p class="note">Create a combined service in the configured Northflank project, then link it here. Each bot needs its own service.</p></div>
+      <div><h2>Railway service</h2><p class="note">Create an empty service in the Railway environment tied to your project token. Each bot uses its own service.</p></div>
       <div id="service-picker" hidden><label class="label">Services in this project
-        <select id="northflank-services"></select></label></div>
-      <label class="label">Northflank Service ID
-        <input name="serviceId" value="${esc(bot.serviceId || '')}" maxlength="63" class="code" placeholder="Paste service ID" required>
+        <select id="railway-services"></select></label></div>
+      <label class="label">Railway Service ID
+        <input name="serviceId" value="${esc(bot.serviceId || '')}" maxlength="36" class="code" placeholder="Paste service ID" required>
       </label>
       <div class="actions"><button type="submit" class="primary">Link Service</button>
-        ${state.status?.northflankUrl ? `<a class="button" href="${esc(state.status.northflankUrl)}" target="_blank" rel="noopener">Open Northflank ↗</a>` : ''}</div>
+        ${state.status?.railwayUrl ? `<a class="button" href="${esc(state.status.railwayUrl)}" target="_blank" rel="noopener">Open Railway ↗</a>` : ''}</div>
     </form>
     <form class="panel stack" id="startup-form">
       <div class="panel-title"><h2>Runtime and startup</h2><button type="button" id="detect">Detect from files</button></div>
@@ -694,7 +694,7 @@ function renderStartup() {
       <div class="split"><label class="label">Project root inside draft<input name="root" class="code" value="${esc(config.root)}" placeholder="Draft root"></label>
         <label class="label">Token variable name<input name="tokenKey" class="code" value="${esc(config.tokenKey)}" required></label></div>
       <label class="label">Start command<input name="start" class="code" value="${esc(config.start)}" placeholder="npm start or python bot.py" maxlength="800"></label>
-      <label class="label">Extra build commands <small>Runs in the Northflank build after dependency installation.</small>
+      <label class="label">Extra build commands <small>Runs in the Railway build after dependency installation.</small>
         <textarea name="build" class="code" maxlength="8000" placeholder="npm run build" spellcheck="false">${esc(config.build)}</textarea></label>
       <label class="label">Restart policy<select name="restart">
         ${option('ON_FAILURE','On failure', config.restart)}${option('NEVER','Never', config.restart)}${option('ALWAYS','Always (paid plans)', config.restart)}
@@ -712,17 +712,17 @@ function renderStartup() {
     })) return;
     const { instance } = await api(botPath(bot, 'link'), { serviceId: fields.get('serviceId').trim() });
     updateInstance(instance);
-    toast('Northflank service linked.');
+    toast('Railway service linked.');
     refreshStatus(true);
   });
-  if (state.panel.northflankConfigured) {
-    api('/northflank/services').then(({ services }) => {
+  if (state.panel.railwayConfigured) {
+    api('/railway/services').then(({ services }) => {
       if (!serviceForm.isConnected || !services.length) return;
       $('service-picker').hidden = false;
-      $('northflank-services').innerHTML = '<option value="">Select a service</option>' +
+      $('railway-services').innerHTML = '<option value="">Select a service</option>' +
         services.map(service => option(service.id, service.name, bot.serviceId)).join('');
-      $('northflank-services').onchange = () => {
-        if ($('northflank-services').value) serviceForm.elements.namedItem('serviceId').value = $('northflank-services').value;
+      $('railway-services').onchange = () => {
+        if ($('railway-services').value) serviceForm.elements.namedItem('serviceId').value = $('railway-services').value;
       };
     }).catch(() => {});
   }
@@ -779,9 +779,9 @@ function bindReleases(element, bot) {
     toast('Version restored to the draft.');
   });
   for (const button of element.querySelectorAll('[data-redeploy]')) handle(button, async () => {
-    if (!await ask({ title: 'Deploy this version?', detail: 'Northflank will build the saved source with the current service variables.', confirm: 'Deploy version' })) return;
+    if (!await ask({ title: 'Deploy this version?', detail: 'Railway will build the saved source with the current service variables.', confirm: 'Deploy version' })) return;
     await api(botPath(bot, 'deploy'), { releaseId: button.dataset.redeploy });
-    toast('Sending saved version to Northflank.');
+    toast('Sending saved version to Railway.');
     await fetchReleases();
   });
   for (const button of element.querySelectorAll('[data-delete]')) handle(button, async () => {
@@ -810,7 +810,7 @@ function renderBackups() {
       <button class="primary" type="button" id="create-backup">Create backup</button></div>
       <div id="release-list"><p class="muted">Loading backups…</p></div></section>
     <section class="panel"><div class="panel-title"><h2>Bot data volume</h2><button type="button" id="refresh-volume">Refresh</button></div>
-      <div id="volume-backups"><p class="note">${bot.serviceId ? 'Checking the Northflank volume…' : 'Link a Northflank service to view data backups.'}</p></div>
+      <div id="volume-backups"><p class="note">${bot.serviceId ? 'Checking the Railway volume…' : 'Link a Railway service to view data backups.'}</p></div>
     </section>`;
   handle($('create-backup'), async () => {
     const label = await ask({ title: 'Create a source backup', label: 'Backup name', value: 'Source backup', confirm: 'Create backup' });
@@ -848,12 +848,12 @@ async function fetchVolume() {
     const reply = await api(botPath(bot, 'backups'));
     if (sequence !== state.sequence) return;
     if (!reply.volume) {
-      target.innerHTML = `<p class="note">Attach a volume to this bot in Northflank to back up persistent data.</p>
-        <a class="button" href="${esc(reply.northflankUrl)}" target="_blank" rel="noopener">Open Northflank ↗</a>`;
+      target.innerHTML = `<p class="note">Attach a volume to this bot in Railway to back up persistent data.</p>
+        <a class="button" href="${esc(reply.railwayUrl)}" target="_blank" rel="noopener">Open Railway ↗</a>`;
       return;
     }
     target.innerHTML = `<div class="panel-title"><span class="code">${esc(reply.volume.mountPath)}</span><div class="actions">
-      <a class="button" href="${esc(reply.northflankUrl)}" target="_blank" rel="noopener">Restore in Northflank ↗</a>
+      <a class="button" href="${esc(reply.railwayUrl)}" target="_blank" rel="noopener">Restore in Railway ↗</a>
       <button type="button" id="create-volume-backup">Back up volume</button></div></div>
       ${reply.backups.length ? reply.backups.map(item => `<div class="row">
         <strong>${esc(item.name || 'Volume backup')}</strong><small>${esc(stamp(item.createdAt))}</small></div>`).join('') :
@@ -868,9 +868,9 @@ async function fetchVolume() {
 
 function renderUsage() {
   $('view').innerHTML = `<section class="panel"><div class="panel-title"><div>
-    <h2>Resource usage</h2><p class="note">Northflank metrics for the last hour.</p></div>
+    <h2>Resource usage</h2><p class="note">Railway metrics for the last hour.</p></div>
     <button type="button" id="refresh-usage">Refresh</button></div>
-    <div id="metric-values"><p class="note">${state.instance.serviceId ? 'Loading metrics…' : 'Link a Northflank service to view metrics.'}</p></div></section>`;
+    <div id="metric-values"><p class="note">${state.instance.serviceId ? 'Loading metrics…' : 'Link a Railway service to view metrics.'}</p></div></section>`;
   handle($('refresh-usage'), fetchUsage);
   if (state.instance.serviceId) fetchUsage();
 }
@@ -901,13 +901,13 @@ async function fetchUsage() {
     const rows = metricRows(result.metrics);
     target.innerHTML = `
       <div class="metric-table">${rows.length ? rows.map(row => `<div class="row"><span>${esc(row.name)}</span><strong>${esc(row.value)}</strong></div>`).join('') :
-      '<p class="note">Northflank has not returned a usage summary for this service yet.</p>'}</div>
-      <p><a href="${esc(result.northflankUrl)}" target="_blank" rel="noopener">Open metrics in Northflank ↗</a></p>`;
+      '<p class="note">Railway has not returned a usage summary for this service yet.</p>'}</div>
+      <p><a href="${esc(result.railwayUrl)}" target="_blank" rel="noopener">Open metrics in Railway ↗</a></p>`;
   } catch (error) {
     if (sequence === state.sequence) {
       target.textContent = error.message;
-      if (state.status?.northflankUrl) target.insertAdjacentHTML('beforeend',
-        `<p><a href="${esc(state.status.northflankUrl)}" target="_blank" rel="noopener">Open Northflank ↗</a></p>`);
+      if (state.status?.railwayUrl) target.insertAdjacentHTML('beforeend',
+        `<p><a href="${esc(state.status.railwayUrl)}" target="_blank" rel="noopener">Open Railway ↗</a></p>`);
     }
   }
 }

@@ -1,41 +1,39 @@
-# Discord Bot Hosting Panel — Northflank edition
+# Discord Bot Hosting Panel
 
-This password-protected web panel runs on Northflank and deploys each Discord bot as a separate Northflank **combined service**.
+Run a password-protected website on Railway to manage your Discord bot services. The panel handles ZIP imports, file edits, bot variables, deployments, logs, and source backups.
 
-## 1. Create the panel service
+## Deploy the website
 
-1. Create a **Combined service** in Northflank. Select the GitHub repository `dumbj205-jpg/Gpt` and branch `main`.
-2. Select **Dockerfile**. Set the Dockerfile path to `/Dockerfile` and the build context to `/`.
-3. Configure a public **HTTP** port on container port `8080`. Northflank provides the HTTPS address for the panel. For an HTTP health check, use port `8080` and path `/health`.
-4. Attach a persistent volume mounted at `/data` and run one panel instance. The volume stores the SQLite database, sessions, drafts, and source snapshots.
-5. Set the runtime variables below, then deploy.
+1. In [Railway](https://railway.com/), choose **New Project → Deploy from GitHub Repo**. Select `dumbj205-jpg/Gpt` and branch `main`. Railway builds the root `Dockerfile` and uses the settings in `railway.toml`.
+2. Open the panel service's **Variables** tab. Add `PANEL_PASSWORD` with a unique password at least 14 characters long. Apply the changes.
+3. Attach a volume to the panel service at `/data`. The volume stores drafts, the SQLite database, and saved source versions. The service runs with one replica.
+4. In **Settings → Networking → Public Networking**, choose **Generate Domain**. Use the generated HTTPS URL to sign in. The health check is `/health`. If you specify a target port manually, set both the target port and the service variable `PORT` to `8080`.
 
-## 2. Panel environment variables
+## Connect your bot services
 
-| Runtime variable | Value |
-| --- | --- |
-| `PANEL_PASSWORD` | A unique password at least 14 characters long. |
-| `PANEL_NORTHFLANK_TOKEN` | An API token with access to the bot project and permission to read services, start builds, update variables, control services, and view logs and metrics. |
-| `PANEL_NORTHFLANK_PROJECT_ID` | The Northflank project ID that will contain the bot services. |
-| `PANEL_PUBLIC_URL` | The panel's HTTPS URL, with no trailing slash. The builder uses it to fetch short-lived bot build bundles. |
-| `PANEL_NORTHFLANK_STAGE_ID` | Optional stage ID. Leave blank to use the project without a stage filter. |
-| `PANEL_DATA_DIR` | `/data`, the Docker default. |
-| `PORT` | `8080`, the Docker default. |
+1. In your Railway project's production environment, add an **Empty Service** for each bot. The panel and bot services can use the same project.
+2. Open the bot project's **Settings → Tokens** and create a **Project Token** for that environment. Set it as `PANEL_RAILWAY_TOKEN` in the panel service's **Variables** tab and apply the change. The panel uses Railway's service ID to keep its own service out of the bot controls.
+3. Sign in to the panel, choose **Add instance**, and upload your bot ZIP under **Files**. Check the detected runtime, project root, and start command under **Startup**. Link the bot's empty Railway service there.
+4. Under **Variables**, enter your Discord bot token and any required configuration. **Test Connection** verifies the Discord Application ID. Save your variables and select **Deploy Changes**.
+5. Use **Console → Build logs** to follow the build. **Runtime logs** show the bot's startup. Use **Start**, **Stop**, and **Restart** to manage the linked service.
 
-Store the panel password and API token in the panel service's **Runtime Variables**. The `.env.example` file lists the variable names.
+The **Deployments** tab lists saved source versions. **Backups** can create and export source snapshots, and can back up an attached bot volume when available. **Usage** shows Railway metrics.
 
-## 3. Create bot services
+## Storage and the Free plan
 
-For each bot, create a separate Northflank **combined service** in the configured project or stage. Set its build source to **Bundle** and its build type to **Dockerfile**, with path `/Dockerfile` and context `/`. Use one instance and a deployment plan available to your account. Attach a persistent volume at the path the bot uses if it stores files or database state. Copy the service ID into the bot's **Startup** page in the panel, or select it from the panel's service list.
+- The Railway Free plan supports one project, up to three services, and one 0.5 GB volume. Use the volume for the panel's drafts and SQLite database. A bot needs its own attached volume to keep file-based state between redeploys.
+- Free services share $1 of monthly usage. Building and running extra services draws on that allowance. Railway pauses services when the allowance runs out.
+- The Sentry preset uses `RAILWAY_VOLUME_MOUNT_PATH` for `SENTRY_DATA_DIR` when the bot has a volume. Set the data path a custom bot expects in that bot's variables.
+- Node.js, Python, and mixed projects can choose their runtime and command in **Startup**. The Sentry and XR presets include FFmpeg. XR's optional media packages can exceed Free plan limits.
 
-Import the bot's ZIP, configure its runtime/start command, add the Discord token under Variables, and choose Deploy. The panel creates a tar build bundle and asks Northflank to build that service.
+[Railway Free plan](https://docs.railway.com/pricing/free-plan) · [Railway volumes](https://docs.railway.com/volumes)
 
-## 4. What is supported
+## Local preview
 
-- Separate bot services, source imports and editing, runtime detection, environment variables, Dockerfile builds, deployment history/status, runtime/build logs, service restart, and CPU/memory/network/disk metrics.
-- Source snapshots remain stored in the panel's persistent volume.
-- Start, stop, and restart use Northflank service controls. Manage volume backups and restores in the Northflank dashboard.
+Install Node.js 24 or later and Python 3.11 or later. Copy `.env.example` to `.env`, fill in `PANEL_PASSWORD`, and add `PANEL_LOCAL=1`.
 
-## Local development
+```bash
+node --env-file=.env server.mjs
+```
 
-Use Node.js 24 or newer and Python 3.11 or newer. Copy `.env.example` to `.env`, set a local `PANEL_PASSWORD`, and add `PANEL_LOCAL=1`. Set `PANEL_DATA_DIR=.panel-data` for local storage. Run `node --env-file=.env server.mjs` and open `http://localhost:8080`.
+Open [localhost:8080](http://localhost:8080). Local drafts go in `.panel-data`. To exercise Railway deployment controls locally, install the [Railway CLI](https://docs.railway.com/cli) and set `PANEL_RAILWAY_TOKEN`.

@@ -3,6 +3,7 @@ node_modules
 .env
 .env.*
 .git
+.railway
 *.zip
 *.tar
 *.tar.gz

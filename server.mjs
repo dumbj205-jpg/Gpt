@@ -7,16 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { parseEnv } from 'node:util';
-import { PanelError, digest, redact, safeEqual, runProcess } from './lib/common.mjs';
+import { PanelError, digest, redact, safeEqual } from './lib/common.mjs';
 import { Workspace, ZIP_LIMIT, ASSET_LIMIT, MIB } from './lib/workspace.mjs';
-import { Northflank } from './lib/northflank.mjs';
+import { Railway } from './lib/railway.mjs';
 import { detect, validateStartup, writeRecipe } from './lib/runtime.mjs';
 
 const publicDir = fileURLToPath(new URL('./public/', import.meta.url));
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-const serviceIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9-]{1,62}$/;
 const snowflake = /^\d{16,22}$/;
-const pending = new Set(['INITIALIZING', 'QUEUED', 'PENDING', 'BUILDING', 'DEPLOYING', 'WAITING', 'IN_PROGRESS']);
+const pending = new Set(['INITIALIZING', 'QUEUED', 'BUILDING', 'DEPLOYING', 'WAITING', 'NEEDS_APPROVAL']);
 const running = new Set(['SUCCESS', 'SLEEPING']);
 const sessionLifetime = 12 * 60 * 60;
 
@@ -84,7 +83,7 @@ function emptyOrId(value, label) {
 
 function variableKey(key) {
   return /^[A-Za-z_][A-Za-z0-9_]{0,95}$/.test(key) &&
-    !/^(?:NORTHFLANK_|PANEL_)/.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key);
+    !/^(?:RAILWAY_|PANEL_)/.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key);
 }
 
 async function discordApplication(token) {
@@ -131,8 +130,6 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
   const workspace = new Workspace(dataDir);
   const jobs = new Map();
   const attempts = new Map();
-  const bundleFiles = new Map();
-  const publicUrl = String(process.env.PANEL_PUBLIC_URL || '').replace(/\/$/, '');
   const cookieName = local ? 'bot-panel' : '__Host-bot-panel';
   const cookieAttributes = 'Path=/; HttpOnly; SameSite=Strict' + (local ? '' : '; Secure');
   const protectedValues = [password, provider.token];
@@ -163,22 +160,25 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
   }
 
   async function scopeFor(instance) {
-    assert(instance.serviceId && instance.scope, 'Link an empty Northflank combined service under Startup first.', 409);
+    assert(instance.serviceId && instance.scope, 'Link an empty Railway service under Startup first.', 409);
+    assert(uuid.test(instance.serviceId), 'Relink this instance to a Railway service under Startup.', 409);
     const scope = await provider.scope();
     assert(instance.scope.projectId === scope.projectId && instance.scope.environmentId === scope.environmentId,
-      'The Northflank project or stage changed. Relink this instance.', 409);
+      'The Railway token now points to a different environment. Relink this instance.', 409);
     return scope;
   }
 
-  function northflankLink(instance) {
-    if (!instance.scope || !instance.serviceId) return null;
-    return 'https://app.northflank.com/s/project/' + instance.scope.projectId + '/services/' + instance.serviceId;
+  function railLink(instance) {
+    if (!uuid.test(instance.serviceId) || !uuid.test(instance.scope?.projectId) ||
+        !uuid.test(instance.scope?.environmentId)) return null;
+    return 'https://railway.com/project/' + instance.scope.projectId + '/service/' + instance.serviceId +
+      '?environmentId=' + instance.scope.environmentId;
   }
 
   function reconcile(instance, deployments) {
     const known = new Map(deployments.map(row => [row.id, row]));
     for (const release of workspace.releases(instance)) {
-      if (release.status === 'BACKUP' || release.status === 'UPLOAD_FAILED') continue;
+      if (release.status === 'BACKUP') continue;
       let deployment = known.get(release.deploymentId);
       if (!deployment && !release.deploymentId) {
         const label = 'Bot Panel ' + release.id;
@@ -196,13 +196,14 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
           deploymentId: deployment.id,
           status: deployment.status,
           successful: release.successful || running.has(deployment.status),
+          note: '',
         });
       } else if (!deployment && !jobs.has(instance.id) &&
           ['UPLOADING', 'SUBMITTED'].includes(release.status) &&
           Date.now() - Date.parse(release.createdAt) > 360_000) {
         workspace.updateRelease(instance, release.id, {
           status: 'UNCONFIRMED',
-          note: 'The panel could not match the build to a Northflank deployment. Check Northflank before deploying again.',
+          note: 'The panel could not match the upload to a Railway deployment. Check Railway before deploying again.',
         });
       }
     }
@@ -210,7 +211,7 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
 
   async function overview(instance) {
     const result = {
-      northflankUrl: northflankLink(instance), status: instance.serviceId ? 'Unavailable' : 'Draft',
+      railwayUrl: railLink(instance), status: instance.serviceId ? 'Unavailable' : 'Draft',
       active: null, latest: null, uploading: jobs.has(instance.id),
     };
     if (!instance.serviceId || !provider.configured) return result;
@@ -219,12 +220,12 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
       const deployments = await provider.deployments(instance.serviceId);
       reconcile(instance, deployments);
       const publicDeployment = row => row ? { id: row.id, status: row.status, createdAt: row.createdAt } : null;
-      const active = deployments.find(row => row.kind !== 'build' && (row.active || running.has(row.status)));
+      const active = deployments.find(row => running.has(row.status));
       const latest = deployments[0];
-      return { ...result, status: result.uploading ? 'UPLOADING' : active ? 'SUCCESS' : latest?.status ?? 'Ready to deploy',
+      return { ...result, status: result.uploading ? 'UPLOADING' : latest?.status ?? 'Ready to deploy',
         active: publicDeployment(active), latest: publicDeployment(latest) };
     } catch (error) {
-      return { ...result, message: error instanceof PanelError ? error.message : 'Could not read Northflank status.' };
+      return { ...result, message: error instanceof PanelError ? error.message : 'Could not read Railway status.' };
     }
   }
 
@@ -232,7 +233,7 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
     await scopeFor(instance);
     assert(!jobs.has(instance.id), 'This instance is already uploading a release.', 409);
     const deployments = await provider.deployments(instance.serviceId, true);
-    assert(!deployments.some(row => pending.has(row.status) || row.status === 'IN_PROGRESS'), 'A Northflank build or deployment is still in progress. Wait for it to finish first.', 409);
+    assert(!deployments.some(row => pending.has(row.status)), 'A Railway deployment is still in progress. Wait or stop it first.', 409);
     reconcile(instance, deployments);
     const old = input.releaseId ? workspace.release(instance, input.releaseId) : null;
     const source = old ? join(workspace.releaseRoot(instance, old.id), 'source') : workspace.draft(instance);
@@ -250,31 +251,13 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
     }
 
     const job = Promise.resolve().then(async () => {
-      let temporary;
-      let bundleKey;
       try {
-        for (const [key, item] of bundleFiles) {
-          if (item.expires < Date.now()) {
-            bundleFiles.delete(key);
-            await rm(item.temporary, { recursive: true, force: true }).catch(() => {});
-          }
-        }
-        temporary = await workspace.scratch();
-        const archivePath = join(temporary, 'bot-release.tar');
-        const packed = await runProcess('python3', [fileURLToPath(new URL('./scripts/archive.py', import.meta.url)), 'tar', location, archivePath], { timeout: 120_000 });
-        if (packed.code !== 0) throw new PanelError(500, 'The bot source bundle could not be prepared.');
-        if (!publicUrl || !/^https:\/\//i.test(publicUrl)) throw new PanelError(503, 'Set PANEL_PUBLIC_URL to the public HTTPS URL of this panel before deploying bots.');
-        bundleKey = randomBytes(32).toString('hex');
-        const bundleUrl = publicUrl + '/_bundles/' + bundleKey;
-        bundleFiles.set(bundleKey, { path: archivePath, expires: Date.now() + 30 * 60_000, temporary });
-        const deploymentId = await provider.upload(instance.serviceId, location, release.id, bundleUrl);
+        const deploymentId = await provider.upload(instance.serviceId, location, release.id);
         const latest = workspace.release(instance, release.id);
         if (!latest.deploymentId) {
           workspace.updateRelease(instance, release.id, { status: 'SUBMITTED', deploymentId });
         }
       } catch (error) {
-        if (bundleKey) bundleFiles.delete(bundleKey);
-        if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {});
         const latest = workspace.release(instance, release.id);
         if (!latest.deploymentId) {
           workspace.updateRelease(instance, release.id, {
@@ -293,21 +276,23 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
   async function power(instance, action) {
     assert(['start', 'stop', 'restart'].includes(action), 'Unknown instance action.');
     await scopeFor(instance);
-    assert(!jobs.has(instance.id), 'Wait for the current upload to reach Northflank.', 409);
+    assert(!jobs.has(instance.id), 'Wait for the current upload to reach Railway.', 409);
     const deployments = await provider.deployments(instance.serviceId, true);
     reconcile(instance, deployments);
-    const active = deployments.find(row => row.kind !== 'build' && (row.active || running.has(row.status)));
+    const active = deployments.find(row => running.has(row.status));
     const building = deployments.filter(row => pending.has(row.status));
     if (action === 'stop') {
       for (const deployment of building) await provider.action(instance.serviceId, deployment.id, 'cancel');
-      const current = active;
+      const current = building.length
+        ? (await provider.deployments(instance.serviceId, true)).find(row => running.has(row.status))
+        : active;
       if (current) {
         await provider.action(instance.serviceId, current.id, 'stop');
         workspace.save(instance, { resumeId: current.id });
       }
       return;
     }
-    assert(!building.length, 'A Northflank deployment is still in progress.', 409);
+    assert(!building.length, 'A Railway deployment is still in progress.', 409);
     if (action === 'restart') {
       assert(active, 'Start the bot before restarting it.', 409);
       await provider.action(instance.serviceId, active.id, 'restart');
@@ -315,7 +300,10 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
     }
     if (active) return;
     const stored = workspace.releases(instance).find(release => release.successful && release.deploymentId)?.deploymentId;
-    const previous = instance.resumeId || stored || deployments.find(row => row.status === 'REMOVED')?.id;
+    const reusable = deployments.filter(row => row.canRedeploy);
+    const previous = reusable.find(row => row.id === instance.resumeId)?.id ||
+      reusable.find(row => row.id === stored)?.id ||
+      reusable.find(row => row.status === 'STOPPED' || row.status === 'REMOVED')?.id;
     if (previous) {
       await provider.action(instance.serviceId, previous, 'start');
     } else {
@@ -375,17 +363,6 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
     const url = new URL(req.url, 'http://panel.local');
     const path = url.pathname;
     const method = req.method;
-    if (method === 'GET' && path.startsWith('/_bundles/')) {
-      const key = path.slice('/_bundles/'.length);
-      const item = bundleFiles.get(key);
-      if (!item || item.expires < Date.now()) {
-        if (item) { bundleFiles.delete(key); await rm(item.temporary, { recursive: true, force: true }).catch(() => {}); }
-        throw new PanelError(404, 'Build bundle expired. Start the deployment again.');
-      }
-      res.writeHead(200, { 'Content-Type': 'application/x-tar', 'Content-Disposition': 'attachment; filename="bot-release.tar"' });
-      await pipeline(createReadStream(item.path), res);
-      return;
-    }
     if (method === 'GET' && path === '/health') return json(res, 200, { ok: true });
     if (['GET', 'HEAD'].includes(method) && ['/', '/app.js', '/styles.css'].includes(path)) {
       const type = path === '/' ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : 'text/css';
@@ -420,9 +397,9 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
       return json(res, 200, { ok: true });
     }
     if (method === 'GET' && path === '/api/panel') {
-      return json(res, 200, { instances: workspace.list(), northflankConfigured: provider.configured, zipMiB: ZIP_LIMIT / MIB });
+      return json(res, 200, { instances: workspace.list(), railwayConfigured: provider.configured, zipMiB: ZIP_LIMIT / MIB });
     }
-    if (method === 'GET' && path === '/api/northflank/services') {
+    if (method === 'GET' && path === '/api/railway/services') {
       const services = await provider.services();
       return json(res, 200, { services });
     }
@@ -470,7 +447,7 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
       const type = url.searchParams.get('type') === 'build' ? 'build' : 'runtime';
       const builds = await provider.deployments(instance.serviceId);
       const deploymentId = url.searchParams.get('deployment') ||
-        (type === 'runtime' ? builds.find(item => item.kind !== 'build' && item.active)?.id : builds.find(item => item.kind === 'build')?.id) || builds[0]?.id;
+        (type === 'runtime' ? builds.find(item => running.has(item.status))?.id : null) || builds[0]?.id;
       if (!deploymentId) return json(res, 200, { logs: [], readiness: getReadiness([]) });
       assert(builds.some(item => item.id === deploymentId), 'That deployment does not belong to this service.', 404);
       const logs = (await provider.logs(instance.serviceId, deploymentId, type)).map(entry =>
@@ -479,13 +456,13 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
     }
     if (method === 'GET' && action === 'metrics') {
       await scopeFor(instance);
-      return json(res, 200, { metrics: await provider.metrics(instance.serviceId), northflankUrl: northflankLink(instance) });
+      return json(res, 200, { metrics: await provider.metrics(instance.serviceId), railwayUrl: railLink(instance) });
     }
     if (method === 'GET' && action === 'backups') {
       await scopeFor(instance);
       const [volume] = await provider.volumesFor(instance.serviceId);
       const backups = volume ? await provider.backups(volume.id) : [];
-      return json(res, 200, { volume, backups, northflankUrl: northflankLink(instance) });
+      return json(res, 200, { volume, backups, railwayUrl: railLink(instance) });
     }
     if (method === 'GET' && action === 'variables') {
       await scopeFor(instance);
@@ -494,8 +471,9 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
     }
 
     if (method === 'POST' && action === 'link') {
-      const { serviceId } = await body(req);
-      assert(typeof serviceId === 'string' && serviceIdPattern.test(serviceId), 'Paste a valid Northflank Service ID.');
+      const input = await body(req);
+      assert(typeof input.serviceId === 'string' && uuid.test(input.serviceId), 'Paste a valid Railway Service ID.');
+      const serviceId = input.serviceId.toLowerCase();
       return lock(async current => {
         assert(!jobs.has(id), 'Wait for the current upload before relinking.', 409);
         const scope = await provider.scope();
@@ -590,7 +568,7 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
       return lock(async current => {
         await scopeFor(current);
         const [volume] = await provider.volumesFor(current.serviceId);
-        assert(volume, 'Attach a Northflank volume to this bot first.', 409);
+        assert(volume, 'Attach a Railway volume to this bot first.', 409);
         await provider.backup(volume.id);
         return json(res, 202, { ok: true });
       });
@@ -611,7 +589,7 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
       }
       if (error instanceof PanelError) return json(res, error.status, { error: redact(error.message, protectedValues) });
       console.error('Panel operation failed', error.code || error.name);
-      return json(res, 500, { error: 'The panel could not complete that action. Check available storage and the panel’s Northflank logs.' });
+      return json(res, 500, { error: 'The panel could not complete that action. Check available storage and the panel’s Railway logs.' });
     });
   });
   server.requestTimeout = 295_000;
@@ -622,10 +600,14 @@ export function createPanel({ password, dataDir, local = false, provider, testDi
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const local = process.env.PANEL_LOCAL === '1';
-  const port = Number(process.env.PORT || 3000);
+  const port = Number(process.env.PORT || 8080);
   try {
-    const provider = new Northflank(process.env.PANEL_NORTHFLANK_TOKEN, process.env.PANEL_NORTHFLANK_PROJECT_ID, process.env.PANEL_NORTHFLANK_STAGE_ID || '');
-    const dataDir = resolve(process.env.PANEL_DATA_DIR ?? (local ? '.panel-data' : '/data'));
+    const provider = new Railway(process.env.PANEL_RAILWAY_TOKEN, {
+      panelProject: process.env.RAILWAY_PROJECT_ID,
+      panelService: process.env.RAILWAY_SERVICE_ID,
+    });
+    const dataDir = resolve(process.env.PANEL_DATA_DIR ||
+      (local ? '.panel-data' : process.env.RAILWAY_VOLUME_MOUNT_PATH || '/data'));
     const server = createPanel({ password: process.env.PANEL_PASSWORD, dataDir, local, provider });
     server.listen(port, local ? '127.0.0.1' : '0.0.0.0', () => console.log('Bot Hosting Panel listening on port ' + port));
   } catch (error) {

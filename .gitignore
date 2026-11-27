@@ -3,6 +3,7 @@
 !.env.example
 .panel-data/
 node_modules/
+.railway/
 /*.zip
 /*.tar
 /*.tar.gz

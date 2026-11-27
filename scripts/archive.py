@@ -7,12 +7,11 @@ import shutil
 import stat
 import sys
 from zipfile import ZIP_DEFLATED, ZipFile
-import tarfile
 
 MAX_FILES = 12_000
 MAX_BYTES = 500 * 1024 * 1024
 SKIP_DIRS = {
-    ".git", "node_modules", ".venv", "__pycache__", "__macosx",
+    ".git", ".railway", "node_modules", ".venv", "__pycache__", "__macosx",
     ".pytest_cache", ".ruff_cache",
 }
 SKIP_FILES = {".ds_store", ".npmrc", ".pypirc", ".dashboard-secret", ".dashboard-session-secret"}
@@ -165,20 +164,10 @@ def export_zip(source, destination):
     return {"ok": True}
 
 
-def export_tar(source, destination):
-    with tarfile.open(destination, "w") as bundle:
-        for path in sorted(source.rglob("*")):
-            rel = path.relative_to(source)
-            if path.is_symlink() or skipped(rel.parts):
-                continue
-            bundle.add(path, arcname=rel.as_posix(), recursive=False)
-    return {"ok": True}
-
-
 if __name__ == "__main__":
     try:
         action, original, target = sys.argv[1:4]
-        operations = {"import": import_zip, "export": export_zip, "tar": export_tar}
+        operations = {"import": import_zip, "export": export_zip}
         result = operations[action](Path(original), Path(target))
         print(json.dumps(result))
     except Exception as error:
